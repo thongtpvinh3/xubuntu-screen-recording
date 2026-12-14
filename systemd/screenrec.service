@@ -15,7 +15,7 @@ RestartSec=10s
 
 KillMode=mixed
 KillSignal=SIGTERM
-TimeoutStopSec=60s
+TimeoutStopSec=300s
 
 UMask=0077
 NoNewPrivileges=yes

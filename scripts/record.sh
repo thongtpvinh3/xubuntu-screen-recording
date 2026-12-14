@@ -87,6 +87,63 @@ stop_helpers() {
   METRICS_PID=''
 }
 
+merge_session() (
+    log "[MERGE 01] Identify recording segments"
+    shopt -s nullglob
+    exec {merge_lock}> "$SCREENREC_DIR/.screenrec-cleanup.lock" || return 1
+    flock -w 10 "$merge_lock" || return 1
+    segments=()
+    existing=("$SCREENREC_DIR"/screen_*_"$run_id".mp4)
+    if ((${#existing[@]} == 0)); then
+        log "WARNING: No recording segments found"
+        return 1
+    fi
+    if [[ ! -s "$SEGMENT_FILE" || -e "$FINAL_FILE" || -L "$FINAL_FILE" ]]; then
+        log "ERROR: Segment list unavailable or final filename already exists"
+        return 1
+    fi
+    work=$(mktemp -d "$SCREENREC_DIR/.merge-${run_id}.XXXXXX") || return 1
+    trap 'rm -rf -- "$work"' EXIT
+    list_file="$work/segments.txt"
+    temp_file="$work/output.mp4"
+    declare -A seen=()
+    while IFS=, read -r name start end; do
+        [[ "$name" =~ ^screen_[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{2}-[0-9]{2}-[0-9]{2}_${run_id}\.mp4$ ]] || return 1
+
+        segment="$SCREENREC_DIR/$name"
+        [[ -f "$segment" && ! -L "$segment" && -z "${seen[$name]:-}" ]] || return 1
+
+        seen[$name]=1
+        segments+=("$segment")
+        printf "file '../%s'\n" "$name" >> "$list_file" || return 1
+    done < "$SEGMENT_FILE"
+    if ((${#segments[@]} != ${#existing[@]})); then
+        log "ERROR: Segment list does not match recording files"
+        return 1
+    fi
+    log "[MERGE 02] Merge ${#segments[@]} segments"
+    if ((${#segments[@]} == 1)); then
+        candidate="${segments[0]}"
+    else
+        if ! ffmpeg -nostdin -hide_banner -loglevel error -xerror -f concat -safe 0 -i "$list_file" -map 0:v:0 -c copy -n "$temp_file"; then
+            log "ERROR: Cannot merge recording segments"
+            return 1
+        fi
+        candidate="$temp_file"
+    fi
+    log "[MERGE 03] Validate final recording"
+    codec=$(ffprobe -v error -select_streams v:0 -show_entries stream=codec_name -of csv=p=0 "$candidate") || return 1
+    if [[ ! -s "$candidate" || "$codec" != h264 ]]; then
+        log "ERROR: Invalid final recording"
+        return 1
+    fi
+    log "[MERGE 04] Publish final recording"
+    ln -T -- "$candidate" "$FINAL_FILE" || return 1
+    log "[MERGE 05] Remove temporary segments"
+    rm -f -- "${segments[@]}" || return 1
+    log "MERGE completed: $FINAL_FILE"
+)
+
 stop_recorder() {
   local final_exit=${1:-0}
   # 'wait' in Bash may return early when a trapped signal arrives;
@@ -113,6 +170,11 @@ stop_recorder() {
     wait "$FFMPEG_PID" || rc=$?
   fi
   stop_helpers
+  if ((rc == 0)); then
+    merge_session || log "WARNING: Merge failed; check recording segments"
+  else
+      log "WARNING: FFmpeg exited with error; preserving recording segments"
+  fi
   log "STOP completed; ffmpeg_exit_status=$rc"
   # A requested, completed shutdown is not a restart-worthy service failure.
   # Check the last MP4 with ffprobe in acceptance tests.
@@ -126,7 +188,9 @@ log "START display=$DISPLAY size=$screen_size xfce_pid=$xfce_pid fps=$fps gop_fr
 # A per-invocation suffix prevents collisions across separate recorder runs.
 # Caveat: a backward wall-clock jump within ONE run can still repeat a name.
 # Segment boundaries depend on keyframes; they are not frame-exact.
+session_start="$(date +%d-%m-%Y_%H-%M-%S)"
 run_id="$(date +%s%N)_$$"
+FINAL_FILE="$SCREENREC_DIR/screen_${session_start}.mp4"
 VIDEO_METRICS_DIR="${XDG_RUNTIME_DIR:?}/screenrec-video"
 mkdir -p "$VIDEO_METRICS_DIR"
 PROGRESS_FILE="$VIDEO_METRICS_DIR/${run_id}.progress"
@@ -177,5 +241,11 @@ if [[ -n "$FFMPEG_STDIN_FD" ]]; then
   exec {FFMPEG_STDIN_FD}>&- || true
 fi
 stop_helpers
+if ((ffmpeg_status == 0)); then
+    merge_session || log "WARNING: Merge failed; check recording segments"
+else
+    log "WARNING: FFmpeg exited with error; preserving recording segments"
+fi
+
 log "FFmpeg exited; status=$ffmpeg_status"
 exit "$ffmpeg_status"
