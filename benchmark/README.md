@@ -72,6 +72,16 @@ journalctl --user -u screenrec-cpu-bench -u screenrec-ram-bench -u screenrec-io-
 ```
 
 * Lấy kết quả benchmark:
+
 ```shell
-find benchmark -name '*-summary.csv'
+for target in cpu ram io video; do
+    echo "========== ${target^^} BENCHMARK =========="
+    FILE=$(find "benchmark/$target/results" -name "$target-summary.csv" -printf '%T@ %p\n' 2>/dev/null | sort -nr | head -n 1 | cut -d' ' -f2-)
+    if [ -n "$FILE" ]; then
+        column -s, -t "$FILE"
+    else
+        echo "No benchmark results found"
+    fi
+    echo
+done
 ```

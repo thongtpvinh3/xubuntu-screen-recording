@@ -6,6 +6,10 @@ PartOf=graphical-session.target
 Type=simple
 ExecStart=/usr/local/libexec/screenrec/record.sh
 
+CPUAccounting=yes
+MemoryAccounting=yes
+IOAccounting=yes
+
 Restart=on-failure
 RestartSec=10s
 

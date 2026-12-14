@@ -34,3 +34,15 @@ chạy tổng thể:
 ```
 bash install.sh
 ```
+
+Nếu gặp lỗi:
+```text
+[check-env] ERROR [10]: Config cannot be group/other writable (mode=664)
+[screenrec-install] ERROR: Selected configuration is invalid; nothing installed
+```
+
+chạy như sau:
+```
+sudo chmod 0644 ./config/screenrec.conf
+bash ./install.sh
+```
