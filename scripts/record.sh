@@ -58,7 +58,7 @@ xfce_pid=$(pgrep -u "$(id -u)" -xo xfce4-session) || fail 'XFCE session disappea
 
 # Use -nostats; long -stats_period values can delay FFmpeg's stdin 'q'
 # handling on some FFmpeg builds. A separate loop logs periodic metrics.
-ffmpeg_stats=(-nostats)
+# ffmpeg_stats=(-nostats)
 
 FFMPEG_PID=''
 FFMPEG_STDIN_FD=''
@@ -127,6 +127,11 @@ log "START display=$DISPLAY size=$screen_size xfce_pid=$xfce_pid fps=$fps gop_fr
 # Caveat: a backward wall-clock jump within ONE run can still repeat a name.
 # Segment boundaries depend on keyframes; they are not frame-exact.
 run_id="$(date +%s%N)_$$"
+VIDEO_METRICS_DIR="${XDG_RUNTIME_DIR:?}/screenrec-video"
+mkdir -p "$VIDEO_METRICS_DIR"
+PROGRESS_FILE="$VIDEO_METRICS_DIR/${run_id}.progress"
+SEGMENT_FILE="$VIDEO_METRICS_DIR/${run_id}.segment"
+ffmpeg_stats=(-nostats -stats-period 0.5 -progress "$PROGRESS_FILE")
 coproc FFMPEG_PROC { exec ffmpeg -hide_banner -loglevel info "${ffmpeg_stats[@]}" \
   -f x11grab -framerate "$fps" -video_size "$screen_size" -i "$DISPLAY" \
   -an -vf 'pad=ceil(iw/2)*2:ceil(ih/2)*2' \
@@ -137,6 +142,7 @@ coproc FFMPEG_PROC { exec ffmpeg -hide_banner -loglevel info "${ffmpeg_stats[@]}
   -f segment -segment_format mp4 -segment_time "$segment_seconds" \
   -segment_time_delta "$(LC_ALL=C awk -v fps="$fps" 'BEGIN {printf "%.6f", 1/(2*fps)}')" \
   -segment_format_options 'movflags=+faststart' \
+  -segment_list "$SEGMENT_FILE" -segment_list_type csv \
   -strftime 1 -reset_timestamps 1 \
   "$SCREENREC_DIR/screen_%Y-%m-%d_%H-%M-%S_${run_id}.mp4" 1>&2; }
 FFMPEG_PID=$FFMPEG_PROC_PID
